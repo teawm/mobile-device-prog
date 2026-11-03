@@ -2,6 +2,13 @@ package com.example.insects
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.SoundPool
+import android.view.animation.LinearInterpolator
+import kotlin.math.abs
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -19,7 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
-class GameFragment : Fragment() {
+class GameFragment : Fragment(), SensorEventListener {
 
     private lateinit var textScore: TextView
     private lateinit var textTime: TextView
@@ -31,12 +38,24 @@ class GameFragment : Fragment() {
     private var timeLeft = 60
     private var gameJob: Job? = null
     private var timerJob: Job? = null
+    private var bonusJob: Job? = null
     private lateinit var prefs: SharedPreferences
     private lateinit var repository: GameRepository
 
     private var hits = 0
     private var misses = 0
     private var gameStartedAt: Long = 0
+
+    private var sensorManager: SensorManager? = null
+    private var accelerometer: Sensor? = null
+    private var soundPool: SoundPool? = null
+    private var bugSoundId: Int = 0
+
+    private var isBonusActive = false
+    private var currentBonusView: ImageView? = null
+    private var gravityX = 0f
+    private var gravityY = 0f
+
 
     private val bugImages = intArrayOf(
         R.drawable.bug1,
@@ -62,6 +81,12 @@ class GameFragment : Fragment() {
         btnStart = view.findViewById(R.id.btnStart)
         btnStop = view.findViewById(R.id.btnStop)
         gameField = view.findViewById(R.id.gameField)
+
+        sensorManager = requireContext().getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+        soundPool = SoundPool.Builder().setMaxStreams(1).build()
+        bugSoundId = soundPool?.load(requireContext(), R.raw.insect_sound, 1) ?: 0
 
         btnStart.setOnClickListener { startGame() }
         btnStop.setOnClickListener { stopGame() }
@@ -91,9 +116,16 @@ class GameFragment : Fragment() {
         hits = 0
         misses = 0
         gameStartedAt = System.currentTimeMillis()
+        isBonusActive = false
+        gravityX = 0f
+        gravityY = 0f
 
         updateUI()
         clearField()
+
+        accelerometer?.let {
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
 
         gameJob = viewLifecycleOwner.lifecycleScope.launch {
             while (isActive) {
@@ -112,12 +144,24 @@ class GameFragment : Fragment() {
             }
             if (timeLeft <= 0) stopGame()
         }
+
+        bonusJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(15000)
+            while (isActive) {
+                spawnBonus()
+                delay(15000)
+            }
+        }
     }
 
     private fun stopGame() {
         gameJob?.cancel()
         timerJob?.cancel()
+        bonusJob?.cancel()
         clearField()
+
+        sensorManager?.unregisterListener(this)
+        isBonusActive = false
 
         val playerId = prefs.getInt("current_player_id", -1)
         if (playerId != -1) {
@@ -128,15 +172,24 @@ class GameFragment : Fragment() {
                 val session = GameSessionEntity(
                     playerId = playerId,
                     score = score,
-                    difficulty = "LEVEL_$difficultyLevel", // <-- ИСПРАВЛЕНО: теперь префикс добавляется только один раз
+                    difficulty = "LEVEL_$difficultyLevel",
                     hits = hits,
                     misses = misses,
                     durationSeconds = duration,
                     timestamp = System.currentTimeMillis()
                 )
 
-                repository.insertSession(session)
-                Toast.makeText(requireContext(), "Результат сохранен! Счет: $score", Toast.LENGTH_LONG).show()
+                val existingSession = repository.getSessionByPlayerAndDifficulty(playerId, session.difficulty)
+                val isNewRecord = existingSession == null || session.score > existingSession.score
+
+                repository.insertOrUpdateSession(session)
+
+                val message = if (isNewRecord) {
+                    "Новый рекорд! Счет: $score"
+                } else {
+                    "Результат сохранен! Счет: $score"
+                }
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
             }
         } else {
             Toast.makeText(requireContext(), "Игра окончена! Счет: $score", Toast.LENGTH_LONG).show()
@@ -160,6 +213,7 @@ class GameFragment : Fragment() {
             child.clearAnimation()
         }
         gameField.removeAllViews()
+        currentBonusView = null
     }
 
     private fun spawnBug() {
@@ -192,31 +246,155 @@ class GameFragment : Fragment() {
     private fun moveBug(bugImage: ImageView, bugSize: Int) {
         if (bugImage.parent == null) return
 
-        val newX = Random.nextFloat() * (gameField.width - bugSize)
-        val newY = Random.nextFloat() * (gameField.height - bugSize)
+        val fieldWidth = gameField.width
+        val fieldHeight = gameField.height
 
-        val currentX = bugImage.x
-        val currentY = bugImage.y
-        val deltaX = newX - currentX
-        val deltaY = newY - currentY
-        val angle = Math.toDegrees(Math.atan2(deltaY.toDouble(), deltaX.toDouble())).toFloat()
+        val targetX: Float
+        val targetY: Float
+        val duration: Long
+        val interpolator: android.view.animation.Interpolator
 
-        val rotationCorrection = 90f
-        bugImage.rotation = angle + rotationCorrection
+        if (isBonusActive) {
+            val speedMultiplier = 300f
+            targetX = (bugImage.x + gravityX * speedMultiplier).coerceIn(0f, (fieldWidth - bugSize).toFloat())
+            targetY = (bugImage.y + gravityY * speedMultiplier).coerceIn(0f, (fieldHeight - bugSize).toFloat())
+
+            duration = 100L
+            interpolator = LinearInterpolator()
+        } else {
+            targetX = Random.nextFloat() * (fieldWidth - bugSize)
+            targetY = Random.nextFloat() * (fieldHeight - bugSize)
+            duration = 2000L
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+        }
+
+        val deltaX = targetX - bugImage.x
+        val deltaY = targetY - bugImage.y
+
+        if (abs(deltaX) > 1f || abs(deltaY) > 1f) {
+            val angle = Math.toDegrees(Math.atan2(deltaY.toDouble(), deltaX.toDouble())).toFloat()
+            bugImage.rotation = angle + 90f
+        }
+
+        bugImage.animate().cancel()
 
         bugImage.animate()
-            .x(newX)
-            .y(newY)
-            .setDuration(2000)
+            .x(targetX)
+            .y(targetY)
+            .setDuration(duration)
+            .setInterpolator(interpolator)
             .withEndAction {
                 moveBug(bugImage, bugSize)
             }
             .start()
     }
 
+    private fun spawnBonus() {
+        if (gameJob?.isActive != true) return
+        if (currentBonusView != null) return
+
+        val bonusImage = ImageView(requireContext())
+        bonusImage.setImageResource(R.drawable.bugbonus)
+
+        val bonusSize = 120
+        val layoutParams = FrameLayout.LayoutParams(bonusSize, bonusSize)
+        bonusImage.layoutParams = layoutParams
+
+        val startX = Random.nextFloat() * (gameField.width - bonusSize)
+        val startY = Random.nextFloat() * (gameField.height - bonusSize)
+
+        bonusImage.x = startX
+        bonusImage.y = startY
+
+        bonusImage.animate()
+            .scaleX(1.2f)
+            .scaleY(1.2f)
+            .setDuration(500)
+            .withEndAction {
+                bonusImage.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(500)
+                    .start()
+            }
+            .start()
+
+        bonusImage.setOnClickListener {
+            activateBonus()
+            gameField.removeView(it)
+            currentBonusView = null
+        }
+
+        gameField.addView(bonusImage)
+        currentBonusView = bonusImage
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            delay(5000)
+            if (bonusImage.parent != null) {
+                gameField.removeView(bonusImage)
+                if (currentBonusView == bonusImage) {
+                    currentBonusView = null
+                }
+            }
+        }
+    }
+
+    private fun activateBonus() {
+        isBonusActive = true
+
+        soundPool?.play(bugSoundId, 1f, 1f, 1, 0, 1f)
+
+        Toast.makeText(requireContext(), "Бонус активирован! Жуки падают!", Toast.LENGTH_SHORT).show()
+
+        applyGravityToAllBugs()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            delay(5000)
+            isBonusActive = false
+            if (gameJob?.isActive == true) {
+                Toast.makeText(requireContext(), "Бонус закончился", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun applyGravityToAllBugs() {
+        for (i in 0 until gameField.childCount) {
+            val child = gameField.getChildAt(i)
+            if (child is ImageView && child != currentBonusView) {
+                child.animate().cancel()
+                moveBug(child, child.width)
+            }
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_ACCELEROMETER) {
+            gravityX = -(event.values[0] / SensorManager.GRAVITY_EARTH).coerceIn(-1f, 1f)
+            gravityY = (event.values[1] / SensorManager.GRAVITY_EARTH).coerceIn(-1f, 1f)
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
     override fun onDestroyView() {
         super.onDestroyView()
         stopGame()
+        soundPool?.release()
+        soundPool = null
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager?.unregisterListener(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (gameJob?.isActive == true) {
+            accelerometer?.let {
+                sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+        }
     }
 
     fun pauseGame() {
