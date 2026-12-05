@@ -26,5 +26,6 @@ data class GameSessionEntity(
     val hits: Int,
     val misses: Int,
     val durationSeconds: Int,
-    val timestamp: Long
+    val timestamp: Long,
+    val hasDailyChallenge: Boolean = false
 )
