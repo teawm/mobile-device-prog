@@ -3,6 +3,7 @@ package com.example.insects.di
 import com.example.insects.AppDatabase
 import com.example.insects.GameDao
 import com.example.insects.GameRepository
+import com.example.insects.DailyChallengeDao
 import com.example.insects.data.local.GoldDataStore
 import com.example.insects.data.repository.GoldRepository
 import com.example.insects.ui.viewmodel.GameViewModel
@@ -16,6 +17,8 @@ val appModule = module {
     single { AppDatabase.getDatabase(androidContext()) }
 
     single { get<AppDatabase>().gameDao() }
+
+    single { get<AppDatabase>().dailyChallengeDao() }
 
     single { GoldDataStore(androidContext()) }
 
