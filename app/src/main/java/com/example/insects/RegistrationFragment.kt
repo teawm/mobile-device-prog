@@ -22,12 +22,13 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import org.koin.android.ext.android.inject
 
 class RegistrationFragment : Fragment() {
 
     private var selectedDate: Calendar = Calendar.getInstance()
     private lateinit var prefs: SharedPreferences
-    private lateinit var repository: GameRepository
+    private val repository: GameRepository by inject()
 
     private lateinit var spinnerPlayers: Spinner
     private lateinit var btnRefreshPlayers: Button
@@ -44,7 +45,6 @@ class RegistrationFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         prefs = requireContext().getSharedPreferences("game_settings", Context.MODE_PRIVATE)
-        repository = GameRepository(requireContext())
 
         spinnerPlayers = view.findViewById(R.id.spinnerPlayers)
         btnRefreshPlayers = view.findViewById(R.id.btnRefreshPlayers)

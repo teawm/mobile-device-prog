@@ -16,11 +16,12 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.koin.android.ext.android.inject
 
 class RecordsFragment : Fragment() {
 
     private lateinit var tableRecords: TableLayout
-    private lateinit var repository: GameRepository
+    private val repository: GameRepository by inject()
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -32,7 +33,6 @@ class RecordsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        repository = GameRepository(requireContext())
         tableRecords = view.findViewById(R.id.tableRecords)
 
         viewLifecycleOwner.lifecycleScope.launch {

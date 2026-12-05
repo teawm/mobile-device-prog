@@ -7,13 +7,19 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 @Database(
-    entities = [PlayerEntity::class, GameSessionEntity::class],
-    version = 2,
+    entities = [
+        PlayerEntity::class,
+        GameSessionEntity::class,
+        DailyChallengeHistoryEntity::class
+    ],
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
+
     abstract fun gameDao(): GameDao
+    abstract fun dailyChallengeDao(): DailyChallengeDao
 
     companion object {
         @Volatile
