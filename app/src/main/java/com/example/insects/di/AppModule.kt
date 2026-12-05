@@ -11,6 +11,8 @@ import org.koin.androidx.viewmodel.dsl.viewModelOf
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
+import androidx.lifecycle.SavedStateHandle
+import org.koin.androidx.viewmodel.dsl.viewModel
 
 val appModule = module {
 
@@ -26,5 +28,7 @@ val appModule = module {
 
     singleOf(::GoldRepository)
 
-    viewModelOf(::GameViewModel)
+    viewModel { (handle: SavedStateHandle) ->
+        GameViewModel(get(), get(), handle)
+    }
 }

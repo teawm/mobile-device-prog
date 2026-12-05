@@ -7,7 +7,8 @@ data class RecordDto(
     val difficulty: String,
     val hits: Int,
     val misses: Int,
-    val timestamp: Long
+    val timestamp: Long,
+    val hasDailyChallenge: Boolean = false
 ) {
     val accuracy: String
         get() {
